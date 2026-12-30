@@ -14,8 +14,8 @@ defmodule HobSecureStore.MixProject do
       deps: deps(),
       aliases: aliases(),
       description:
-        "Secure storage for small secrets in Hob apps: Secret Service on Linux, " <>
-          "Keychain on macOS, Credential Manager on Windows.",
+        "Passwords and tokens in the system's own store: the Secret Service on Linux, " <>
+          "the Keychain on macOS, Credential Manager on Windows.",
       package: package(),
       docs: [
         main: "readme",
@@ -41,8 +41,12 @@ defmodule HobSecureStore.MixProject do
         "format --check-formatted",
         "credo --strict",
         "ex_dna --max-clones 0",
-        "test"
-      ]
+        "cmd --cd native/hob_secure_store_nif cargo fmt --check",
+        "cmd --cd native/hob_secure_store_nif cargo clippy --locked -- -D warnings",
+        "test",
+        "test.keyring"
+      ],
+      "test.keyring": "cmd test/keyring/run.sh"
     ]
   end
 
@@ -50,7 +54,9 @@ defmodule HobSecureStore.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib native priv mix.exs README* LICENSE*)
+      files: ~w(lib priv/hob_plugin.exs native/hob_secure_store_nif/src
+                native/hob_secure_store_nif/Cargo.toml native/hob_secure_store_nif/Cargo.lock
+                mix.exs README.md CHANGELOG.md LICENSE)
     ]
   end
 
@@ -58,6 +64,9 @@ defmodule HobSecureStore.MixProject do
   defp deps do
     [
       {:rustler, "~> 0.38", runtime: false},
+      # For the test that hob accepts priv/hob_plugin.exs and can run the self-test. The code
+      # itself doesn't use hob. To be the package from Hex once there is one.
+      {:hob_core, path: "../core-plugins", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_slop, "~> 0.4", only: [:dev, :test], runtime: false},
       {:jump_credo_checks, "~> 0.1.0", only: [:dev, :test], runtime: false},

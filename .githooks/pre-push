@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Pre-push gate. `mix setup` activates it (git config core.hooksPath .githooks).
+#
+#   Always:                   format, credo --strict, compile --warnings-as-errors
+#   When mix.exs changed:     the test suite too
+#   Advisory, never blocks:   how far behind origin/main the branch is, and
+#                             whether code changed without a test changing
+#
+# The full suite isn't in the first tier because a long wait on every push
+# teaches people to use --no-verify. CI runs `mix ci` on every pull request.
+# The advisory checks are judgement calls, and a check that blocks on one is a
+# check people learn to bypass.
+set -euo pipefail
+
+zero=0000000000000000000000000000000000000000
+
+staleness_notice() {
+    git fetch --quiet origin main 2>/dev/null || return 0
+
+    local behind
+    behind=$(git rev-list --count "HEAD..origin/main" 2>/dev/null) || return 0
+    [ "$behind" -eq 0 ] && return 0
+
+    echo "[pre-push] note: this branch is $behind commit(s) behind origin/main."
+}
+
+coverage_notice() {
+    local changed="$1"
+    local code_changed
+
+    code_changed=$(grep -E '^(lib|priv)/' <<<"$changed" || true)
+
+    if [ -n "$code_changed" ] && ! grep -qE '^test/' <<<"$changed"; then
+        echo "[pre-push] note: code changed, no test changed in this push:"
+        sed -n '1,10s/^/[pre-push]       /p' <<<"$code_changed"
+    fi
+}
+
+# git passes "<local_ref> <local_sha> <remote_ref> <remote_sha>" per pushed ref.
+changed=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    # A deleted branch has nothing to check.
+    [ "$local_sha" = "$zero" ] && continue
+
+    if [ "$remote_sha" != "$zero" ]; then
+        base="$remote_sha"
+    elif git rev-parse --quiet --verify origin/main >/dev/null; then
+        base=$(git merge-base origin/main "$local_sha")
+    else
+        # The first push to an empty remote: everything is new.
+        base=$(git hash-object -t tree /dev/null)
+    fi
+
+    changed+="$(git diff --name-only "$base" "$local_sha")"$'\n'
+done
+
+echo "[pre-push] format..."
+mix format --check-formatted
+
+echo "[pre-push] credo..."
+mix credo --strict
+
+echo "[pre-push] compile (--warnings-as-errors)..."
+mix compile --warnings-as-errors
+
+if grep -qx 'mix.exs' <<<"$changed"; then
+    echo "[pre-push] mix.exs changed, running the tests..."
+    mix test
+fi
+
+# Last, so they are still on screen when the push ends.
+staleness_notice
+coverage_notice "$changed"
+
+echo "[pre-push] all checks passed"
