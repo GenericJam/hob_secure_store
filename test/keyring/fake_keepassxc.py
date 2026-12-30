@@ -5,13 +5,15 @@ Written from KeePassXC's source (src/fdosecrets at e34978152a4a, December 2026).
 
 - Each entry is locked, also in an open database, for a client that the person hasn't allowed to
   read it. A client is a D-Bus connection. One that made an entry may read it.
+- A person who denies an entry isn't asked about it again on that connection. "Deny All & Future"
+  holds for every entry on it, also for ones the client makes.
 - CreateItem and Delete always answer with a prompt, which does the work when it is asked to.
 - A search while the database is locked opens a dialog.
 
 It isn't KeePassXC: that these tests pass doesn't show that KeePassXC works.
 
-Files in $HOB_KEYRING_DIR steer it: `answer` is what the person says (allow, deny or wait; allow
-without the file), `lock` locks the database and `forget` takes back every permission. Each dialog
+Files in $HOB_KEYRING_DIR steer it: `answer` is what the person says (allow, deny, deny-all or wait;
+allow without the file), `lock` locks the database and `forget` makes every client a new one. Each dialog
 the person would see is a line in `dialogs`.
 """
 
@@ -136,7 +138,9 @@ class Item(Base):
         super().__init__(store.bus, path)
 
     def locked(self, client):
-        return store.locked or (client, self.path) not in store.allowed
+        return (
+            store.locked or client in store.refused or (client, self.path) not in store.allowed
+        )
 
     @dbus.service.method(SECRET + "Item", "o", "(oayays)", sender_keyword="sender")
     def GetSecret(self, session, sender=None):
@@ -155,7 +159,7 @@ class Item(Base):
             shows("delete")
             if answer() == "wait":
                 return None
-            if answer() == "deny":
+            if answer() != "allow":
                 return False
             del store.items[self.path]
             self.remove_from_connection()
@@ -177,18 +181,19 @@ class Database(Base):
         session, iv, sealed, _content = secret
 
         def create(client):
-            if session not in store.sessions:
-                return False
             found = store.search(attributes) if replace else []
             if found:
                 item = found[0]
-                if item.locked(client) and store.ask(client, [item]) is not True:
-                    return False
             else:
                 store.made += 1
                 item = Item("%s/i%d" % (DATABASE, store.made), attributes)
                 store.items[item.path] = item
                 store.allowed.add((client, item.path))
+            if item.locked(client) and store.ask(client, [item]) is not True:
+                return False
+            # Not an error the client could see, just a prompt that the person seems to dismiss.
+            if session not in store.sessions:
+                return False
             item.value = store.sessions[session].open(bytes(iv), bytes(sealed))
             return dbus.ObjectPath(item.path, variant_level=1)
 
@@ -198,7 +203,8 @@ class Database(Base):
 class Store(dbus.service.Object):
     def __init__(self, bus):
         self.bus, self.locked, self.made = bus, False, 0
-        self.items, self.sessions, self.allowed = {}, {}, set()
+        self.items, self.sessions = {}, {}
+        self.allowed, self.denied, self.refused = set(), set(), set()
         super().__init__(bus, ROOT)
         bus.add_signal_receiver(self.left, "NameOwnerChanged", "org.freedesktop.DBus")
 
@@ -209,6 +215,8 @@ class Store(dbus.service.Object):
     def look(self):
         if took("forget"):
             self.allowed.clear()
+            self.denied.clear()
+            self.refused.clear()
         if took("lock"):
             self.locked = True
 
@@ -217,11 +225,18 @@ class Store(dbus.service.Object):
         return [] if self.locked else [i for i in self.items.values() if wanted <= i.attributes.items()]
 
     def ask(self, client, items):
-        """The person is asked once, about all of them."""
+        """The person is asked once, about all of them, but not about what they have denied."""
+        pairs = {(client, item.path) for item in items}
+        if client in self.refused or pairs & self.denied:
+            return False
         shows("access %d" % len(items))
+        if answer() == "deny":
+            self.denied |= pairs
+        if answer() == "deny-all":
+            self.refused.add(client)
         if answer() != "allow":
             return None if answer() == "wait" else False
-        self.allowed |= {(client, item.path) for item in items}
+        self.allowed |= pairs
         return True
 
     @dbus.service.method(SECRET + "Service", "sv", "vo", byte_arrays=True)
@@ -231,7 +246,7 @@ class Store(dbus.service.Object):
         shared = pow(int.from_bytes(bytes(theirs), "big"), private, PRIME).to_bytes(128, "big")
         extracted = hmac.new(bytes(32), shared, hashlib.sha256).digest()
         key = hmac.new(extracted, b"\x01", hashlib.sha256).digest()[:16]
-        path = dbus.ObjectPath("%s/session/s%d" % (ROOT, len(self.sessions) + 1))
+        path = dbus.ObjectPath("%s/session/s%s" % (ROOT, secrets.token_hex(8)))
         self.sessions[path] = Session(path, key)
         ours = pow(2, private, PRIME).to_bytes(128, "big")
         return dbus.ByteArray(ours, variant_level=1), path

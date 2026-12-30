@@ -113,10 +113,11 @@ defmodule HobSecureStore do
   and always on macOS, which asks by itself, and on Windows, which has nothing to unlock.
 
   `{:error, :permission_denied}` is a person who said no, or a system that couldn't show the
-  question.
+  question. A store may remember a no until the app is restarted, and then doesn't ask again.
 
-  Some stores also lock each entry and ask which app may read it. The permission is then for this
-  run of the app, so `get/1` can say `:locked` again after a restart.
+  Some stores also lock each entry and ask which app may read it. The permission is at most for
+  this run of the app, so `get/1` can say `:locked` again, after a restart or sooner. Offer signing
+  in again as well: `put/2` can work where unlocking doesn't.
   """
   @spec unlock() :: :ok | {:error, reason()}
   def unlock do

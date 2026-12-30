@@ -36,7 +36,7 @@ export MIX_ENV=test
 unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE GNOME_KEYRING_CONTROL \
     GNOME_KEYRING_PID SSH_AUTH_SOCK DISPLAY WAYLAND_DISPLAY
 
-for scenario in unlocked locked restarted permissions missing no-bus silent; do
+for scenario in unlocked locked restarted permissions reopened missing no-bus silent; do
     dir=$(mktemp -d "${TMPDIR:-/tmp}/hob-keyring.XXXXXX")
     trap 'rm -rf "$dir"' EXIT
     mkdir -m 700 "$dir/home" "$dir/run"

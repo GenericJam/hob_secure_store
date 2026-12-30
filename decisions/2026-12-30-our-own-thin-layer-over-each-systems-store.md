@@ -30,7 +30,9 @@ version 5 is in alpha.
   stores ask about a single change, such as "delete this entry?"; that they may do.
 - **One D-Bus connection is kept.** KeePassXC locks each entry for every client that may not read
   it, also in an open database, and a client is a connection. With a new connection for each call,
-  `put` said `:ok` and `get` always `:locked`. An entry we find locked is unlocked if the store does
+  `put` said `:ok` and `get` always `:locked`. Before each use we compare the store's unique bus name
+  with the one we connected to: a store that was started again doesn't know our session, and
+  KeePassXC reports that as if the person had said no. An entry we find locked is unlocked if the store does
   that without a question.
 - **Values go to the default keyring and are looked for in all,** the default one first. A person
   who makes another keyring the default isn't signed out, and `delete/1` leaves no copy behind.

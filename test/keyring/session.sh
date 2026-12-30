@@ -20,7 +20,7 @@ unlocked | locked | restarted)
         gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 &
     store=$!
     ;;
-permissions)
+permissions | reopened)
     /usr/bin/python3 test/keyring/fake_keepassxc.py &
     store=$!
     ;;

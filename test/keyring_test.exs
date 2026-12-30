@@ -162,15 +162,11 @@ defmodule HobSecureStore.KeyringTest do
 
     test "is found again, with what was stored in it" do
       assert HobSecureStore.put("token", @secret) == :ok
-      {_, 0} = System.cmd("kill", [System.fetch_env!("HOB_KEYRING_STORE")])
-      wait_until_gone()
+      stop_store()
       assert HobSecureStore.get("token") == {:error, :secure_store_unavailable}
 
       daemon = "gnome-keyring-daemon --unlock --foreground --components=secrets"
-      start = "printf 'not a real password' | #{daemon} >/dev/null 2>&1 & echo $!"
-      {pid, 0} = System.cmd("sh", ["-c", start])
-      on_exit(fn -> System.cmd("kill", [String.trim(pid)]) end)
-      {_, 0} = System.cmd("gdbus", ~w(wait --session --timeout 20 org.freedesktop.secrets))
+      start_store("printf 'not a real password' | #{daemon}")
 
       assert HobSecureStore.get("token") == {:ok, @secret}
       assert HobSecureStore.put("token", "new") == :ok
@@ -239,12 +235,31 @@ defmodule HobSecureStore.KeyringTest do
       assert HobSecureStore.get("token") == {:ok, @secret}
     end
 
-    test "a person who says no is :permission_denied", %{dir: dir} do
+    test "a person who says no is :permission_denied, and isn't asked again", %{dir: dir} do
       :ok = HobSecureStore.put("token", @secret)
       File.write!(Path.join(dir, "answer"), "deny")
       File.touch!(Path.join(dir, "forget"))
 
+      for _try <- 1..2 do
+        assert HobSecureStore.unlock() == {:error, :permission_denied}
+        assert HobSecureStore.get("token") == {:error, :locked}
+        assert dialogs(dir) == ["access 1"]
+      end
+
+      assert HobSecureStore.put("other", "x") == :ok
+    end
+
+    test "a person who says no for good can't be stored for either", %{dir: dir} do
+      :ok = HobSecureStore.put("token", @secret)
+      File.write!(Path.join(dir, "answer"), "deny-all")
+      File.touch!(Path.join(dir, "forget"))
+
       assert HobSecureStore.unlock() == {:error, :permission_denied}
+      assert HobSecureStore.put("other", "x") == {:error, :permission_denied}
+      assert HobSecureStore.unlock() == {:error, :permission_denied}
+      assert dialogs(dir) == ["access 1"]
+      # The next test's connection is a new client.
+      File.touch!(Path.join(dir, "forget"))
       assert HobSecureStore.get("token") == {:error, :locked}
     end
 
@@ -266,6 +281,20 @@ defmodule HobSecureStore.KeyringTest do
       File.touch!(Path.join(dir, "forget"))
       assert HobSecureStore.unlock() == :ok
       assert dialogs(dir) == ["delete"]
+    end
+  end
+
+  describe "a store like KeePassXC that was started again" do
+    @describetag keyring: "reopened"
+
+    test "takes a value as the first thing it is asked", %{dir: dir} do
+      assert HobSecureStore.put("before", "x") == :ok
+      stop_store()
+      start_store("/usr/bin/python3 test/keyring/fake_keepassxc.py")
+
+      assert HobSecureStore.put("token", @secret) == :ok
+      assert HobSecureStore.get("token") == {:ok, @secret}
+      assert dialogs(dir) == []
     end
   end
 
@@ -330,6 +359,17 @@ defmodule HobSecureStore.KeyringTest do
     File.rm(path)
     {:ok, listener} = :gen_tcp.listen(0, [:local, ifaddr: {:local, path}, backlog: 100])
     listener
+  end
+
+  defp stop_store do
+    {_, 0} = System.cmd("kill", [System.fetch_env!("HOB_KEYRING_STORE")])
+    wait_until_gone()
+  end
+
+  defp start_store(command) do
+    {pid, 0} = System.cmd("sh", ["-c", command <> " >/dev/null 2>&1 & echo $!"])
+    on_exit(fn -> System.cmd("kill", [String.trim(pid)]) end)
+    {_, 0} = System.cmd("gdbus", ~w(wait --session --timeout 20 org.freedesktop.secrets))
   end
 
   defp wait_until_gone do

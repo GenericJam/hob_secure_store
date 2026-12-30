@@ -57,7 +57,7 @@ Keys are non-empty UTF-8 strings; values are any binary.
 
 | Reason | |
 |---|---|
-| `:locked` | The person has to unlock the store, or this app's entries in it: offer `unlock/0` |
+| `:locked` | The person has to unlock the store, or this app's entries in it: offer `unlock/0`, and signing in again |
 | `:secure_store_unavailable` | No store is running, it has no default keyring, or the native library didn't load |
 | `:permission_denied` | The person or the system said no. From `unlock/0` also: the question couldn't be shown |
 | `:timeout` | No answer for a minute, or for five from `unlock/0`. A change may still be made later |
@@ -96,8 +96,15 @@ because every process that holds a value can show it:
 - `:locked` is common for people with automatic login: nothing has unlocked their keyring. Offer a
   button that calls `unlock/0`. Don't call it on your own when the app starts: a password dialog
   that nobody asked for looks like an attack.
+- `unlock/0` doesn't always help: a person can have forgotten the password of an old keyring that
+  still has a copy of the value. So offer signing in again too. A new `put` goes to the default
+  keyring, and `get` then finds it.
 - A store such as KeePassXC also asks which app may read each entry, and forgets the answer when the
-  app quits. The app then needs `unlock/0` once after each start.
+  app or the store quits. The app then needs `unlock/0` again, at least once after each start. By
+  KeePassXC's source it also does after a call that ended in `:timeout`, and for every read if the
+  person didn't let KeePassXC remember the answer. If they said no, it doesn't ask again until the
+  app is restarted: `unlock/0` is `:permission_denied` at once, and after "Deny All & Future" so is
+  `put`.
 - Values are only encrypted on disk if the keyring has a password. GNOME Keyring writes one with an
   empty password as plain text.
 

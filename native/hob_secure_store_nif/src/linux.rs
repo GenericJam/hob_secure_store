@@ -5,6 +5,7 @@
 //! the change waits for the answer until the timeout.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     future::{Future, poll_fn},
     io::ErrorKind,
@@ -96,6 +97,8 @@ pub fn unlock(service: &str, timeout: Duration) -> Result<(), Failure> {
 /// a connection: with a new one for each call it would ask, or refuse, every time.
 struct Store {
     bus: Connection,
+    /// The unique bus name of the program that had the store when we connected.
+    owner: String,
     secrets: SecretService<'static>,
 }
 
@@ -105,13 +108,53 @@ fn kept() -> MutexGuard<'static, Option<Arc<Store>>> {
     KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Leaves a connection that another call has made meanwhile.
+fn forget(store: &Arc<Store>) {
+    let mut kept = kept();
+    if kept.as_ref().is_some_and(|now| Arc::ptr_eq(now, store)) {
+        *kept = None;
+    }
+}
+
+/// The unique name of the program that has the store now. Doesn't start one.
+async fn owner(bus: &Connection) -> Result<String, Failure> {
+    let dbus = "org.freedesktop.DBus";
+    bus.call_method(
+        Some(dbus),
+        "/org/freedesktop/DBus",
+        Some(dbus),
+        "GetNameOwner",
+        &SECRETS,
+    )
+    .await
+    .and_then(|reply| reply.body().deserialize())
+    .map_err(bus_failure)
+}
+
 impl Store {
     /// `EncryptionType::Dh` encrypts the values on their way over the bus. A service that can't
     /// do it is an error, not a reason to send them in the clear.
     async fn connect() -> Result<Self, Failure> {
         let bus = Connection::session().await.map_err(bus_failure)?;
+        // Before the session: if the store is started again in between, we see that it isn't the
+        // same one. There is no owner yet if opening the session is what starts it.
+        let before = owner(&bus).await;
         let secrets = SecretService::connect_with_existing(EncryptionType::Dh, bus.clone()).await?;
-        Ok(Self { bus, secrets })
+        let owner = match before {
+            Ok(owner) => owner,
+            Err(_) => owner(&bus).await?,
+        };
+        Ok(Self {
+            bus,
+            owner,
+            secrets,
+        })
+    }
+
+    /// Whether the store is still the program that knows our session. We can't wait for it to say
+    /// so: KeePassXC answers a change on an unknown session as if the person had said no.
+    async fn is_current(&self) -> bool {
+        owner(&self.bus).await.is_ok_and(|now| now == self.owner)
     }
 
     async fn default_keyring(&self) -> Result<Collection<'_>, Failure> {
@@ -194,12 +237,16 @@ fn within<T>(
     work: impl AsyncFn(&Store) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     zbus::block_on(async {
-        let mut work = pin!(with_store(work));
+        let used = RefCell::new(None);
+        let mut work = pin!(with_store(work, &used));
         let mut deadline = pin!(Timer::after(timeout));
         poll_fn(|context| match work.as_mut().poll(context) {
             Poll::Ready(result) => Poll::Ready(result),
             Poll::Pending => deadline.as_mut().poll(context).map(|_| {
-                *kept() = None;
+                // It may be the connection that is stuck.
+                if let Some(store) = used.borrow().as_ref() {
+                    forget(store);
+                }
                 Err(Failure::Timeout)
             }),
         })
@@ -207,25 +254,29 @@ fn within<T>(
     })
 }
 
-async fn with_store<T>(work: impl AsyncFn(&Store) -> Result<T, Failure>) -> Result<T, Failure> {
+/// Leaves the connection that `work` is using in `used`.
+async fn with_store<T>(
+    work: impl AsyncFn(&Store) -> Result<T, Failure>,
+    used: &RefCell<Option<Arc<Store>>>,
+) -> Result<T, Failure> {
     let store = kept().clone();
     if let Some(store) = store {
-        match work(&store).await {
-            // Perhaps the store or the bus was started again, and no longer knows us. Everything
-            // we do can be done twice.
-            Err(Failure::Dbus(_) | Failure::Unavailable | Failure::Gone) => {
-                let mut kept = kept();
-                if kept.as_ref().is_some_and(|now| Arc::ptr_eq(now, &store)) {
-                    *kept = None;
-                }
+        used.replace(Some(store.clone()));
+        if store.is_current().await {
+            match work(&store).await {
+                // Perhaps the store or the bus was started again meanwhile. Everything we do can
+                // be done twice.
+                Err(Failure::Dbus(_) | Failure::Unavailable | Failure::Gone) => {}
+                answer => return answer,
             }
-            answer => return answer,
         }
+        forget(&store);
     }
 
     let new = Arc::new(Store::connect().await?);
     // Another call may have connected meanwhile. All must use the same one.
     let store = kept().get_or_insert(new).clone();
+    used.replace(Some(store.clone()));
     work(&store).await
 }
 
