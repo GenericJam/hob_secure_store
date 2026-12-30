@@ -1,4 +1,4 @@
-defmodule HobDev.MixProject do
+defmodule HobCore.MixProject do
   use Mix.Project
 
   @version "0.1.0-dev"
@@ -6,17 +6,15 @@ defmodule HobDev.MixProject do
 
   def project do
     [
-      app: :hob_dev,
+      app: :hob_core,
       version: @version,
       elixir: "~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
-      description: "Development tools for hob, the desktop UI framework for Elixir",
-      source_url: @source_url,
-      package: package(),
-      docs: docs()
+      description: "New hob modules, developed apart from the GPUI code until the rename",
+      source_url: @source_url
     ]
   end
 
@@ -53,29 +51,8 @@ defmodule HobDev.MixProject do
       # yaml_elixir isn't started.
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
       {:stream_data, "~> 1.4", only: [:dev, :test]},
+      {:ecto_sqlite3, "~> 0.27", optional: true},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
-    ]
-  end
-
-  defp package do
-    [
-      licenses: ["MIT"],
-      links: %{
-        "GitHub" => @source_url,
-        "Changelog" => @source_url <> "/blob/main/CHANGELOG.md"
-      },
-      files: ~w(lib .formatter.exs mix.exs README.md CHANGELOG.md LICENSE)
-    ]
-  end
-
-  defp docs do
-    [
-      main: "readme",
-      source_url_pattern: @source_url <> "/blob/main/%{path}#L%{line}",
-      extras: [
-        "README.md": [title: "hob_dev"],
-        "CHANGELOG.md": [title: "Changelog"]
-      ]
     ]
   end
 end
