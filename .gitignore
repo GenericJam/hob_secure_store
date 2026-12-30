@@ -4,6 +4,12 @@
 /cover/
 /doc/
 
+# Rust build artifacts and compiled NIFs.
+/native/*/target/
+/priv/native/*.so
+/priv/native/*.dylib
+/priv/native/*.dll
+
 /tmp/
 erl_crash.dump
 
