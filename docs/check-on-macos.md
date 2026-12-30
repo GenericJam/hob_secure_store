@@ -7,10 +7,19 @@ word where there is a dialog, and with the macOS version and chip.
 These steps store values in your login Keychain, under services that start with `com.example.hob`.
 The last step removes them.
 
-Set up: Erlang 29.1.2, Elixir 1.20.1, Rust 1.91 or newer, and the repository of hob's plugin code
-beside this one (`mix.exs` names it).
+Set up: Erlang 29.1.2, Elixir 1.20.1 and Rust 1.91 or newer. Then:
 
-1. **It works at all.** In `iex -S mix`:
+```bash
+git clone https://github.com/GenericJam/hob_secure_store
+cd hob_secure_store
+mix deps.get
+mix test
+iex -S mix
+```
+
+`mix test` stays in memory and touches no Keychain; all of it should pass. The rest is typed in `iex`.
+
+1. **It works at all.**
 
    ```elixir
    Application.put_env(:hob_secure_store, :service, "com.example.hob-check")

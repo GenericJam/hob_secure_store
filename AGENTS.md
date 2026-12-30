@@ -10,8 +10,7 @@ file has what is particular to this package.
 - `mix test` stays in the VM, with `HobSecureStore.Memory`. Don't call `HobSecureStore.Native` or
   the NIF from a test that isn't tagged `keyring`, or from `iex` to try something.
 - `mix test.keyring` runs the tagged tests in private D-Bus sessions, against a real GNOME Keyring and
-  a fake with KeePassXC's rules. Use `test/keyring/run.sh` for
-  anything that needs a real store.
+  a fake with KeePassXC's rules. Use `test/keyring/run.sh` for anything that needs a real store.
 - Unsetting `DBUS_SESSION_BUS_ADDRESS` is **not** enough: D-Bus clients then use
   `$XDG_RUNTIME_DIR/bus`, the same desktop session. `System.put_env/2` isn't enough either: the
   native library reads the environment the VM was started with.
@@ -38,5 +37,18 @@ file has what is particular to this package.
   run `cargo clippy --target` for `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`: it works from
   Linux, once `rustup target add` has fetched them. That shows it compiles, not that it works:
   `docs/check-on-macos.md` and `docs/check-on-windows.md` have the steps for a real machine.
-- `:hob_core` in `mix.exs` is a path to hob's new modules, for tests only. It becomes the `hob`
-  package once there is one.
+- `mix.exs` pins `hob` to a commit of its repository, for tests only, because hob isn't on Hex.
+  `HOB_CHECKOUT=../hob` before any `mix` command uses that checkout instead, for a change that needs
+  both. Merge hob's half first, then move `@hob_ref` and run `mix deps.update hob`. CI knows only the
+  pinned commit.
+- Nothing in `lib/` may use `hob`: an app can have this package without it.
+
+## Before you commit
+
+`mix ci`, all of it. On Linux look at its output for `test.keyring`: it says so when a tool is missing
+and the real store was not tested. When dependencies change, also run
+`mix do app.start + deps.audit`, as CI does. `mix setup` turns on the pre-push hook; every clone needs
+it once.
+
+Then the decision log, both ways: does this need a record in `decisions/`, and does it make one of
+them wrong? User-visible changes go under Unreleased in `CHANGELOG.md`. Status lives in GitHub issues.

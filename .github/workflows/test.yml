@@ -1,5 +1,3 @@
-# This can't pass yet: the tests need hob's plugin code, which mix.exs finds at ../core-plugins.
-# It can once hob is a package, or a repository to check out beside this one.
 name: tests
 
 on:

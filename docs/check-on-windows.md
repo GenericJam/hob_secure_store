@@ -7,10 +7,20 @@ the Windows version.
 These steps store values in your Credential Manager, under names that start with `com.example.hob`.
 The last step removes them.
 
-Set up: Erlang 29.1.2, Elixir 1.20.1, Rust 1.91 or newer with the MSVC build tools, and the
-repository of hob's plugin code beside this one (`mix.exs` names it).
+Set up: Erlang 29.1.2, Elixir 1.20.1, and Rust 1.91 or newer with the MSVC build tools. Then:
 
-1. **It works at all.** In `iex -S mix`:
+```powershell
+git clone https://github.com/GenericJam/hob_secure_store
+cd hob_secure_store
+mix deps.get
+mix test
+iex -S mix
+```
+
+`mix test` stays in memory and touches no Credential Manager; all of it should pass. The rest is typed
+in `iex`.
+
+1. **It works at all.**
 
    ```elixir
    Application.put_env(:hob_secure_store, :service, "com.example.hob-check")

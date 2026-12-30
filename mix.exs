@@ -4,6 +4,9 @@ defmodule HobSecureStore.MixProject do
   @version "0.1.0-dev"
   @source_url "https://github.com/GenericJam/hob_secure_store"
 
+  # hob isn't on Hex yet. To move to a newer one: change the commit, `mix deps.update hob`.
+  @hob_ref "d30a974a8c732419dd4dbc1f819f194057fde344"
+
   def project do
     [
       app: :hob_secure_store,
@@ -19,7 +22,11 @@ defmodule HobSecureStore.MixProject do
       package: package(),
       docs: [
         main: "readme",
-        extras: ["README.md"]
+        source_url_pattern: @source_url <> "/blob/main/%{path}#L%{line}",
+        extras: [
+          "README.md": [title: "hob_secure_store"],
+          "CHANGELOG.md": [title: "Changelog"]
+        ]
       ],
       source_url: @source_url
     ]
@@ -50,10 +57,30 @@ defmodule HobSecureStore.MixProject do
     ]
   end
 
+  # Only for the tests that hob accepts priv/hob_plugin.exs and can run the self-test: the code
+  # itself doesn't use hob. HOB_CHECKOUT names a checkout of the hob repository, for work on both
+  # at once.
+  defp hob do
+    case System.get_env("HOB_CHECKOUT") do
+      unset when unset in [nil, ""] ->
+        {:hob,
+         git: "https://github.com/GenericJam/hob.git",
+         ref: @hob_ref,
+         sparse: "apps/hob",
+         only: :test}
+
+      checkout ->
+        {:hob, path: Path.join(Path.expand(checkout), "apps/hob"), only: :test}
+    end
+  end
+
   defp package do
     [
       licenses: ["MIT"],
-      links: %{"GitHub" => @source_url},
+      links: %{
+        "GitHub" => @source_url,
+        "Changelog" => @source_url <> "/blob/main/CHANGELOG.md"
+      },
       files: ~w(lib priv/hob_plugin.exs native/hob_secure_store_nif/src
                 native/hob_secure_store_nif/Cargo.toml native/hob_secure_store_nif/Cargo.lock
                 mix.exs README.md CHANGELOG.md LICENSE)
@@ -64,9 +91,7 @@ defmodule HobSecureStore.MixProject do
   defp deps do
     [
       {:rustler, "~> 0.38", runtime: false},
-      # For the test that hob accepts priv/hob_plugin.exs and can run the self-test. The code
-      # itself doesn't use hob. To be the package from Hex once there is one.
-      {:hob_core, path: "../core-plugins", only: :test},
+      hob(),
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_slop, "~> 0.4", only: [:dev, :test], runtime: false},
       {:jump_credo_checks, "~> 0.1.0", only: [:dev, :test], runtime: false},

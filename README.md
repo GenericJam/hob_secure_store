@@ -134,8 +134,9 @@ because every process that holds a value can show it:
 `mix setup`, then `mix ci`. On Linux that ends with `mix test.keyring`, which starts stores of its
 own in private D-Bus sessions and never touches yours. It needs `gnome-keyring`,
 `dbus-run-session`, `gdbus`, and Python with `dbus`, `gi` and `cryptography`, and says so if they are
-missing. What to check on a Mac and on Windows is in [docs](docs).
+missing. What to check on a Mac and on Windows is in
+[docs](https://github.com/GenericJam/hob_secure_store/tree/main/docs).
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](https://github.com/GenericJam/hob_secure_store/blob/main/LICENSE).
