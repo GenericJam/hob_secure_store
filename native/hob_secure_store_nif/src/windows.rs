@@ -74,6 +74,11 @@ pub fn delete(service: &str, id: &str, _timeout: Duration) -> Result<(), Failure
     Ok(())
 }
 
+/// Credential Manager is open for as long as the person is signed in.
+pub fn unlock(_service: &str, _timeout: Duration) -> Result<(), Failure> {
+    Ok(())
+}
+
 fn target(service: &str, id: &str) -> Vec<u16> {
     wide(&format!("{service}/{id}"))
 }

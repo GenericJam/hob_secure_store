@@ -26,6 +26,9 @@ defmodule HobSecureStoreTest do
 
     @impl true
     def delete(_key), do: :ok
+
+    @impl true
+    def unlock, do: {:error, :permission_denied}
   end
 
   setup do
@@ -99,9 +102,26 @@ defmodule HobSecureStoreTest do
         use_service(service)
         assert_raise ArgumentError, ~r/:service must be/, fn -> HobSecureStore.get("token") end
         assert %{available?: false, problem: problem} = HobSecureStore.status()
-        assert problem =~ ":service isn't set"
+        assert problem =~ ":service must be"
       end
     end
+  end
+
+  test "a wrong timeout is named, in the error and in the status" do
+    for timeout <- [:infinity, 0, -1, 1.5] do
+      Application.put_env(:hob_secure_store, :timeout, timeout)
+      assert_raise ArgumentError, ~r/:timeout must be/, fn -> HobSecureStore.get("token") end
+      assert %{available?: false, problem: problem} = HobSecureStore.status()
+      assert problem =~ ":timeout must be"
+    end
+  after
+    Application.delete_env(:hob_secure_store, :timeout)
+  end
+
+  test "unlock/0 is the backend's, and :ok for one without it" do
+    assert HobSecureStore.unlock() == :ok
+    use_backend(Broken)
+    assert HobSecureStore.unlock() == {:error, :permission_denied}
   end
 
   describe "a secret never shows" do
@@ -186,7 +206,7 @@ defmodule HobSecureStoreTest do
     # Loads the library, but asks it nothing.
     test "has its native library" do
       assert Native.loaded?()
-      assert function_exported?(NIF, :store_get, 3)
+      assert function_exported?(NIF, :store_get, 4)
     end
   end
 
@@ -212,7 +232,7 @@ defmodule HobSecureStoreTest do
 
     ref = Process.monitor(pid)
     send(pid, :go)
-    assert_receive {:DOWN, ^ref, :process, ^pid, reason}
+    assert_receive {:DOWN, ^ref, :process, ^pid, reason}, 5_000
     refute inspect(reason, limit: :infinity, printable_limit: :infinity) =~ @secret
   end
 end

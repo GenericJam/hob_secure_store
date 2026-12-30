@@ -1,43 +1,49 @@
-//! The Secret Service (GNOME Keyring, KWallet, KeePassXC) over the session's D-Bus.
+//! The Secret Service over the session's D-Bus.
 //!
-//! The default keyring is used as it is: we never create it and never unlock it, because both ask
-//! the person for a password. A store can still ask its own question about a single change; the
-//! change waits for the answer until the timeout.
+//! New values go to the default keyring, which we never create, and only `unlock` unlocks: both
+//! ask the person for a password. A store can still ask its own question about a single change;
+//! the change waits for the answer until the timeout.
 
 use std::{
     collections::HashMap,
     future::{Future, poll_fn},
     io::ErrorKind,
     pin::pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::Poll,
     time::Duration,
 };
 
 use async_io::Timer;
-use secret_service::{Collection, EncryptionType, Error, SecretService};
-use zbus::{Connection, fdo};
+use secret_service::{Collection, EncryptionType, Error, Item, SecretService};
+use zbus::{Connection, OwnedObjectPath, fdo};
 
 use crate::Failure;
 
+const SECRETS: &str = "org.freedesktop.secrets";
+
 pub fn get(service: &str, id: &str, timeout: Duration) -> Result<Option<Vec<u8>>, Failure> {
-    within(timeout, async {
-        let secrets = connect().await?;
-        let keyring = unlocked_keyring(&secrets).await?;
-        let items = keyring.search_items(attributes(service, id)).await?;
-        let Some(item) = items.first() else {
-            return Ok(None);
-        };
-        match item.get_secret().await {
-            Err(error) if is_gone(&error) => Ok(None),
-            answer => Ok(Some(answer?)),
+    within(timeout, async |store| {
+        let mut locked = false;
+        for item in store.find(service, id).await? {
+            match store.read(&item).await {
+                Ok(value) => return Ok(Some(value)),
+                Err(Failure::Gone) => {}
+                Err(Failure::Locked) => locked = true,
+                Err(failure) => return Err(failure),
+            }
+        }
+        if locked {
+            Err(Failure::Locked)
+        } else {
+            Ok(None)
         }
     })
 }
 
 pub fn put(service: &str, id: &str, value: &[u8], timeout: Duration) -> Result<(), Failure> {
-    within(timeout, async {
-        let secrets = connect().await?;
-        let keyring = unlocked_keyring(&secrets).await?;
+    within(timeout, async |store| {
+        let keyring = store.unlocked_keyring().await?;
         let replace = true;
         keyring
             .create_item(
@@ -53,76 +59,178 @@ pub fn put(service: &str, id: &str, value: &[u8], timeout: Duration) -> Result<(
 }
 
 pub fn delete(service: &str, id: &str, timeout: Duration) -> Result<(), Failure> {
-    within(timeout, async {
-        let secrets = connect().await?;
-        let keyring = unlocked_keyring(&secrets).await?;
-        for item in keyring.search_items(attributes(service, id)).await? {
-            match item.delete().await {
-                Err(error) if is_gone(&error) => {}
-                answer => answer?,
+    within(timeout, async |store| {
+        let mut locked = false;
+        for item in store.find(service, id).await? {
+            match store.remove(&item).await {
+                Ok(()) | Err(Failure::Gone) => {}
+                Err(Failure::Locked) => locked = true,
+                Err(failure) => return Err(failure),
             }
+        }
+        if locked { Err(Failure::Locked) } else { Ok(()) }
+    })
+}
+
+/// Asks the person for what the calls above found locked: the default keyring, and then this
+/// app's entries in one question.
+pub fn unlock(service: &str, timeout: Duration) -> Result<(), Failure> {
+    within(timeout, async |store| {
+        let keyring = store.default_keyring().await?;
+        if keyring.is_locked().await? {
+            keyring.unlock().await?;
+        }
+        let ours = HashMap::from([("service", service)]);
+        let locked = store.secrets.search_items(ours).await?.locked;
+        if !locked.is_empty() {
+            let items: Vec<&Item> = locked.iter().collect();
+            store.secrets.unlock_all(&items).await?;
         }
         Ok(())
     })
 }
 
-/// One limit for everything a call does. zbus has one too, but only for the replies to method
+/// A connection, and the encrypted session on it.
+///
+/// One is kept for the whole program, because KeePassXC gives its permission to read an entry to
+/// a connection: with a new one for each call it would ask, or refuse, every time.
+struct Store {
+    bus: Connection,
+    secrets: SecretService<'static>,
+}
+
+static KEPT: Mutex<Option<Arc<Store>>> = Mutex::new(None);
+
+fn kept() -> MutexGuard<'static, Option<Arc<Store>>> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Store {
+    /// `EncryptionType::Dh` encrypts the values on their way over the bus. A service that can't
+    /// do it is an error, not a reason to send them in the clear.
+    async fn connect() -> Result<Self, Failure> {
+        let bus = Connection::session().await.map_err(bus_failure)?;
+        let secrets = SecretService::connect_with_existing(EncryptionType::Dh, bus.clone()).await?;
+        Ok(Self { bus, secrets })
+    }
+
+    async fn default_keyring(&self) -> Result<Collection<'_>, Failure> {
+        match self.secrets.get_default_collection().await {
+            Err(Error::NoResult) => Err(Failure::Unavailable),
+            other => Ok(other?),
+        }
+    }
+
+    async fn unlocked_keyring(&self) -> Result<Collection<'_>, Failure> {
+        let keyring = self.default_keyring().await?;
+        if keyring.is_locked().await? {
+            return Err(Failure::Locked);
+        }
+        Ok(keyring)
+    }
+
+    /// The entry in every keyring, the default one's first: the person may have made another
+    /// keyring the default since it was stored.
+    async fn find(&self, service: &str, id: &str) -> Result<Vec<Item<'_>>, Failure> {
+        // First, because KeePassXC answers a search with a dialog when everything is locked.
+        let keyring = self.unlocked_keyring().await?;
+        let inside = format!("{}/", keyring.collection_path.as_str());
+        let found = self.secrets.search_items(attributes(service, id)).await?;
+        let mut items = found.unlocked;
+        items.extend(found.locked);
+        items.sort_by_key(|item| !item.item_path.as_str().starts_with(&inside));
+        Ok(items)
+    }
+
+    async fn read(&self, item: &Item<'_>) -> Result<Vec<u8>, Failure> {
+        self.open(item).await?;
+        Ok(item.get_secret().await?)
+    }
+
+    async fn remove(&self, item: &Item<'_>) -> Result<(), Failure> {
+        self.open(item).await?;
+        Ok(item.delete().await?)
+    }
+
+    /// A store can lock an entry of an unlocked keyring. Unlocks it if that takes no question.
+    async fn open(&self, item: &Item<'_>) -> Result<(), Failure> {
+        if !item.is_locked().await? {
+            return Ok(());
+        }
+        let (_unlocked, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = self
+            .bus
+            .call_method(
+                Some(SECRETS),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "Unlock",
+                &(vec![&item.item_path],),
+            )
+            .await
+            .and_then(|reply| reply.body().deserialize())
+            .map_err(bus_failure)?;
+        if prompt.as_str() == "/" {
+            return Ok(());
+        }
+        // Nothing is shown until we ask for it. Whether this arrives changes nothing for us.
+        let _ = self
+            .bus
+            .call_method(
+                Some(SECRETS),
+                &prompt,
+                Some("org.freedesktop.Secret.Prompt"),
+                "Dismiss",
+                &(),
+            )
+            .await;
+        Err(Failure::Locked)
+    }
+}
+
+/// Does `work` with one limit for all of it. zbus has one too, but only for the replies to method
 /// calls: not for connecting, and not for a question the store asks the person.
 fn within<T>(
     timeout: Duration,
-    work: impl Future<Output = Result<T, Failure>>,
+    work: impl AsyncFn(&Store) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     zbus::block_on(async {
-        let mut work = pin!(work);
+        let mut work = pin!(with_store(work));
         let mut deadline = pin!(Timer::after(timeout));
         poll_fn(|context| match work.as_mut().poll(context) {
             Poll::Ready(result) => Poll::Ready(result),
-            Poll::Pending => deadline
-                .as_mut()
-                .poll(context)
-                .map(|_| Err(Failure::Timeout)),
+            Poll::Pending => deadline.as_mut().poll(context).map(|_| {
+                *kept() = None;
+                Err(Failure::Timeout)
+            }),
         })
         .await
     })
 }
 
-/// `EncryptionType::Dh` encrypts the values on their way over the bus. A service that can't do it
-/// is an error, not a reason to send them in the clear.
-async fn connect() -> Result<SecretService<'static>, Failure> {
-    let bus = Connection::session().await.map_err(bus_failure)?;
-    Ok(SecretService::connect_with_existing(EncryptionType::Dh, bus).await?)
-}
-
-async fn unlocked_keyring<'a>(secrets: &'a SecretService<'_>) -> Result<Collection<'a>, Failure> {
-    let keyring = match secrets.get_default_collection().await {
-        Err(Error::NoResult) => return Err(Failure::Unavailable),
-        other => other?,
-    };
-    if keyring.is_locked().await? {
-        return Err(Failure::Locked);
+async fn with_store<T>(work: impl AsyncFn(&Store) -> Result<T, Failure>) -> Result<T, Failure> {
+    let store = kept().clone();
+    if let Some(store) = store {
+        match work(&store).await {
+            // Perhaps the store or the bus was started again, and no longer knows us. Everything
+            // we do can be done twice.
+            Err(Failure::Dbus(_) | Failure::Unavailable | Failure::Gone) => {
+                let mut kept = kept();
+                if kept.as_ref().is_some_and(|now| Arc::ptr_eq(now, &store)) {
+                    *kept = None;
+                }
+            }
+            answer => return answer,
+        }
     }
-    Ok(keyring)
+
+    let new = Arc::new(Store::connect().await?);
+    // Another call may have connected meanwhile. All must use the same one.
+    let store = kept().get_or_insert(new).clone();
+    work(&store).await
 }
 
 fn attributes<'a>(service: &'a str, id: &'a str) -> HashMap<&'a str, &'a str> {
     HashMap::from([("service", service), ("entry", id)])
-}
-
-/// Whether someone else deleted the item since we found it.
-fn is_gone(error: &Error) -> bool {
-    match error {
-        Error::Zbus(zbus::Error::MethodError(name, ..)) => name.as_str().ends_with(".NoSuchObject"),
-        Error::Zbus(zbus::Error::FDO(error)) => is_unknown(error),
-        Error::ZbusFdo(error) => is_unknown(error),
-        _ => false,
-    }
-}
-
-fn is_unknown(error: &fdo::Error) -> bool {
-    matches!(
-        error,
-        fdo::Error::UnknownObject(_) | fdo::Error::UnknownMethod(_)
-    )
 }
 
 impl From<Error> for Failure {
@@ -149,6 +257,9 @@ fn bus_failure(error: zbus::Error) -> Failure {
         zbus::Error::MethodError(name, ..) if name.as_str().ends_with(".IsLocked") => {
             Failure::Locked
         }
+        zbus::Error::MethodError(name, ..) if name.as_str().ends_with(".NoSuchObject") => {
+            Failure::Gone
+        }
         zbus::Error::MethodError(name, ..) => Failure::Dbus(name.to_string()),
         _ => no_answer(),
     }
@@ -157,6 +268,13 @@ fn bus_failure(error: zbus::Error) -> Failure {
 fn fdo_failure(error: fdo::Error) -> Failure {
     if let fdo::Error::ZBus(error) = error {
         return bus_failure(error);
+    }
+
+    if matches!(
+        error,
+        fdo::Error::UnknownObject(_) | fdo::Error::UnknownMethod(_)
+    ) {
+        return Failure::Gone;
     }
 
     let name = zbus::DBusError::name(&error).to_string();

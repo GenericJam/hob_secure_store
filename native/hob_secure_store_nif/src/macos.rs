@@ -34,6 +34,11 @@ pub fn delete(service: &str, id: &str, _timeout: Duration) -> Result<(), Failure
     }
 }
 
+/// macOS asks the person by itself when a call needs it.
+pub fn unlock(_service: &str, _timeout: Duration) -> Result<(), Failure> {
+    Ok(())
+}
+
 fn failure(error: Error) -> Failure {
     match error.code() {
         NOT_AVAILABLE | NO_SUCH_KEYCHAIN | NO_DEFAULT_KEYCHAIN => Failure::Unavailable,

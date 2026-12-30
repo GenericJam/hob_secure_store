@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the tests tagged `keyring` against a real GNOME Keyring that exists only for them.
+# Runs the tests tagged `keyring` against a real GNOME Keyring that exists only for them, and
+# against a fake that gives out permissions as KeePassXC does.
 # Arguments go to `mix test`.
 #
 # It must never reach the keyring of the person running it. Unsetting DBUS_SESSION_BUS_ADDRESS
@@ -22,6 +23,11 @@ for tool in dbus-run-session gnome-keyring-daemon gdbus; do
     fi
 done
 
+if ! /usr/bin/python3 -c "import cryptography, dbus, dbus.mainloop.glib; from gi.repository import GLib" 2>/dev/null; then
+    echo "test.keyring: /usr/bin/python3 lacks dbus, gi or cryptography, so the real store was NOT tested"
+    [ -z "${CI:-}" ] && exit 0 || exit 1
+fi
+
 # These are found through HOME, which changes below.
 export MIX_HOME="${MIX_HOME:-$HOME/.mix}" HEX_HOME="${HEX_HOME:-$HOME/.hex}"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -30,7 +36,7 @@ export MIX_ENV=test
 unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE GNOME_KEYRING_CONTROL \
     GNOME_KEYRING_PID SSH_AUTH_SOCK DISPLAY WAYLAND_DISPLAY
 
-for scenario in unlocked locked missing no-bus silent; do
+for scenario in unlocked locked restarted permissions missing no-bus silent; do
     dir=$(mktemp -d "${TMPDIR:-/tmp}/hob-keyring.XXXXXX")
     trap 'rm -rf "$dir"' EXIT
     mkdir -m 700 "$dir/home" "$dir/run"

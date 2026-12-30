@@ -10,14 +10,23 @@ case "$DBUS_SESSION_BUS_ADDRESS" in
     ;;
 esac
 
-if [ "$HOB_KEYRING_SCENARIO" = unlocked ] || [ "$HOB_KEYRING_SCENARIO" = locked ]; then
+store=
+trap '[ -z "$store" ] || kill "$store" 2>/dev/null || true' EXIT
+
+case "$HOB_KEYRING_SCENARIO" in
+unlocked | locked | restarted)
     # Makes a new login keyring in the new home directory, with this password.
     printf 'not a real password' |
         gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 &
-    keyring=$!
-    trap 'kill "$keyring" 2>/dev/null || true' EXIT
-    gdbus wait --session --timeout 20 org.freedesktop.secrets
-fi
+    store=$!
+    ;;
+permissions)
+    /usr/bin/python3 test/keyring/fake_keepassxc.py &
+    store=$!
+    ;;
+esac
+
+[ -z "$store" ] || gdbus wait --session --timeout 20 org.freedesktop.secrets
 
 if [ "$HOB_KEYRING_SCENARIO" = locked ]; then
     gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets \
@@ -25,4 +34,4 @@ if [ "$HOB_KEYRING_SCENARIO" = locked ]; then
         "['/org/freedesktop/secrets/aliases/default']" >/dev/null
 fi
 
-mix test --only "keyring:$HOB_KEYRING_SCENARIO" "$@"
+HOB_KEYRING_STORE="$store" mix test --only "keyring:$HOB_KEYRING_SCENARIO" "$@"

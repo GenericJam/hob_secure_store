@@ -1,11 +1,15 @@
 # hob_secure_store
 
 Passwords and tokens for [hob](https://github.com/GenericJam/hob) apps, kept in the system's own
-store: the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC), the Keychain on macOS,
-Credential Manager on Windows.
+store: the Secret Service on Linux, the Keychain on macOS, Credential Manager on Windows.
 
-**What works today:** it is tested on Linux, against a real GNOME Keyring. The macOS and Windows
-code compiles for its targets and has never been run. It isn't on Hex yet.
+**What has been tried:** GNOME Keyring 40 on Linux, where the tests use a real one. Nothing else:
+
+- The macOS and Windows code compiles for its targets and has never been run.
+- KeePassXC and KWallet haven't been tried. The code follows KeePassXC's rules as its source has
+  them, and is tested against a fake that has the same rules.
+
+It isn't on Hex yet.
 
 ```elixir
 :ok = HobSecureStore.put("api_token", token)
@@ -14,7 +18,7 @@ code compiles for its targets and has never been run. It isn't on Hex yet.
 :error = HobSecureStore.get("api_token")
 ```
 
-The functions and results are those of
+These functions and their results are those of
 [mob_secure_store](https://github.com/GenericJam/mob_secure_store), so code shared with a phone app
 can use either.
 
@@ -28,13 +32,16 @@ can use either.
 config :hob, :plugins, [:hob_secure_store]
 config :hob_secure_store, service: "com.example.my_app"
 
+# config/dev.exs: or signing out here signs out the installed app too
+config :hob_secure_store, service: "com.example.my_app.dev"
+
 # config/test.exs
 config :hob_secure_store, backend: HobSecureStore.Memory
 ```
 
 `service` is required: all of a person's apps share one store, and it keeps them apart. Use the
 app's identifier and don't change it later, because values stored under the old one aren't found
-under the new one.
+under the new one. Two copies of an app with the same `service` share their values.
 
 ## Results
 
@@ -43,42 +50,84 @@ under the new one.
 | `put(key, value)` | `:ok` or `{:error, reason}` |
 | `get(key)` | `{:ok, value}`, `:error` when nothing is stored there, or `{:error, reason}` |
 | `delete(key)` | `:ok`, also when nothing was there, or `{:error, reason}` |
+| `unlock()` | `:ok` or `{:error, reason}`, after asking the person if there is something to ask |
 | `status()` | A map: which store, whether it can be used, and if not, why |
 
 Keys are non-empty UTF-8 strings; values are any binary.
 
 | Reason | |
 |---|---|
+| `:locked` | The person has to unlock the store, or this app's entries in it: offer `unlock/0` |
 | `:secure_store_unavailable` | No store is running, it has no default keyring, or the native library didn't load |
-| `:locked` | The person has to unlock the store first |
-| `:permission_denied` | The person or the system said no |
-| `:timeout` | Linux only: no answer for a minute |
+| `:permission_denied` | The person or the system said no. From `unlock/0` also: the question couldn't be shown |
+| `:timeout` | No answer for a minute, or for five from `unlock/0`. A change may still be made later |
 | `{:value_too_large, 2560}` | Windows only: Credential Manager takes at most 2,560 bytes |
 | `{:dbus, name}`, `{:sec, status}`, `{:win32, code}` | Any other error of the system |
 
 There is no fallback: when the store can't be used, nothing is written anywhere.
 
+## Keeping a secret out of the logs
+
+The package keeps values out of its own errors, logs and status. After that it's up to the app,
+because every process that holds a value can show it:
+
+- **Use it where you read it,** and hand on only the outcome:
+
+  ```elixir
+  Task.async(fn ->
+    with {:ok, token} <- HobSecureStore.get("api_token"), do: MyApp.Api.sign_in(token)
+  end)
+  ```
+
+  A task that returns the token sends it to the window, and a window that crashes logs its last
+  message.
+- **Give a task a function,** not `Task.async(HobSecureStore, :put, [key, value])`: a task that
+  crashes logs its arguments.
+- **Keep it out of window assigns and process state,** which hob's inspector and crash logs show.
+- **A crash dump (`erl_crash.dump`) has the memory of every process in it.** Start a released app
+  with `ERL_CRASH_DUMP_BYTES=0` to have none. A process can keep itself out with
+  `Process.flag(:sensitive, true)`.
+- The VM can't wipe a value from memory, so it can also end up in swap.
+
 ## Good to know
 
-- **Linux:** a person who logs in without a password, with automatic login, often has a locked
-  keyring. The store then says `:locked`; it doesn't ask for the password.
-- **Windows:** if your sign-in tokens can be longer than 2,560 bytes, store an encryption key here
-  and the encrypted token in a file or the database.
-- **macOS:** in development the Keychain knows your app as the Erlang VM, so the system may ask
-  before it lets a new build read an old value.
+**Linux**
+
+- `:locked` is common for people with automatic login: nothing has unlocked their keyring. Offer a
+  button that calls `unlock/0`. Don't call it on your own when the app starts: a password dialog
+  that nobody asked for looks like an attack.
+- A store such as KeePassXC also asks which app may read each entry, and forgets the answer when the
+  app quits. The app then needs `unlock/0` once after each start.
+- Values are only encrypted on disk if the keyring has a password. GNOME Keyring writes one with an
+  empty password as plain text.
+
+**macOS** (from Apple's documents, not tried)
+
+- macOS asks the person by itself, and remembers which app may read a value by its signature. An app
+  signed with a Developer ID should keep access after an update. An unsigned or ad-hoc signed one
+  is a new app each time, so the person is asked again, and the call is an error if they refuse.
+- In development the app is the Erlang VM. Any Elixir program run by the same Erlang can read what
+  you store, and macOS asks again after you install another Erlang.
+- Nothing can take back a question. After a minute the call gives up, and the dialog stays.
+
+**Windows**
+
+- If your sign-in tokens can be longer than 2,560 bytes, store an encryption key here and the
+  encrypted token in a file or the database.
+
+**Everywhere**
+
 - The store keeps values from other people on the same machine. Other programs of the same person
-  can usually read them on Linux and Windows. On Linux they are only encrypted on disk if the
-  keyring has a password: GNOME Keyring writes one with an empty password as plain text.
+  can usually read them on Linux and Windows.
 - Calls take some milliseconds, and can wait for a person. Make them in a task, not in a window's
-  callback, and give the task a function: `Task.async(fn -> HobSecureStore.put(key, value) end)`.
-  A task made with `Task.async(HobSecureStore, :put, [key, value])` logs the value if it crashes.
-- Keep values out of window assigns and process state, which hob's inspector and crash reports show.
+  callback.
 
 ## Working on it
 
-`mix setup`, then `mix ci`. On Linux that ends with `mix test.keyring`, which starts a GNOME Keyring
-of its own in a private D-Bus session and never touches yours. It needs `gnome-keyring`,
-`dbus-run-session` and `gdbus`, and says so if they are missing.
+`mix setup`, then `mix ci`. On Linux that ends with `mix test.keyring`, which starts stores of its
+own in private D-Bus sessions and never touches yours. It needs `gnome-keyring`,
+`dbus-run-session`, `gdbus`, and Python with `dbus`, `gi` and `cryptography`, and says so if they are
+missing. What to check on a Mac and on Windows is in [docs](docs).
 
 ## Licence
 

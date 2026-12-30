@@ -52,5 +52,5 @@ defmodule HobSecureStore.Memory do
 
   defp started?, do: :ets.whereis(__MODULE__) != :undefined
 
-  defp id(key), do: HobSecureStore.entry_id(HobSecureStore.service!(), key)
+  defp id(key), do: HobSecureStore.entry_id(HobSecureStore.settings!().service, key)
 end

@@ -1,12 +1,17 @@
 //! The systems' own password stores, for `HobSecureStore.NIF`.
 //!
-//! Each system's module has the same three functions. `service` is the app and `id` the entry,
+//! Each system's module has the same four functions. `service` is the app and `id` the entry,
 //! both plain ASCII made in Elixir, so no store sees a name it could cut short or mix up.
-//! `timeout` is for Linux; the others have limits of their own.
+//! Only Linux can stop its work when `timeout` is over. macOS and Windows have no way to, so there
+//! the caller stops waiting and the thread goes on until the system answers.
 
-use std::time::Duration;
+use std::{
+    panic::{self, AssertUnwindSafe},
+    thread,
+    time::Duration,
+};
 
-use rustler::{Atom, Binary, Encoder, Env, NewBinary, Term};
+use rustler::{Atom, Binary, Encoder, Env, LocalPid, NewBinary, OwnedEnv, Term};
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
@@ -42,6 +47,8 @@ enum Failure {
     PermissionDenied,
     /// The store, or the person it asked, didn't answer in time.
     Timeout,
+    /// What we found was deleted before we could use it.
+    Gone,
     /// The name of a D-Bus error, or our own text for an answer that makes no sense.
     Dbus(String),
     /// An `OSStatus` of macOS's Security framework.
@@ -57,6 +64,7 @@ impl Encoder for Failure {
             Self::Locked => atoms::locked().encode(env),
             Self::PermissionDenied => atoms::permission_denied().encode(env),
             Self::Timeout => atoms::timeout().encode(env),
+            Self::Gone => (atoms::dbus(), "no such object").encode(env),
             Self::Dbus(name) => (atoms::dbus(), name).encode(env),
             Self::Sec(status) => (atoms::sec(), status).encode(env),
             Self::Win32(code) => (atoms::win32(), code).encode(env),
@@ -64,52 +72,88 @@ impl Encoder for Failure {
     }
 }
 
-// The stores answer over IPC, and can take as long as a person takes to answer a dialog.
-#[rustler::nif(schedule = "DirtyIo")]
-fn store_get<'a>(env: Env<'a>, service: &str, id: &str, timeout_ms: u64) -> Term<'a> {
-    match store::get(service, id, Duration::from_millis(timeout_ms)) {
-        Ok(Some(value)) => {
-            let mut binary = NewBinary::new(env, value.len());
-            binary.as_mut_slice().copy_from_slice(&value);
-            (atoms::ok(), Binary::from(binary)).encode(env)
+/// Does `work` on a thread of its own and sends its answer to `caller`.
+///
+/// Not on a dirty scheduler: a store can wait for a person, and ten such calls would hold up every
+/// file and database operation in the VM.
+fn answer(caller: LocalPid, work: impl FnOnce() -> Answer + Send + 'static) -> Atom {
+    thread::spawn(move || {
+        // Without an answer the caller would wait for its whole timeout.
+        let answer = panic::catch_unwind(AssertUnwindSafe(work))
+            .unwrap_or(Answer::Failed(Failure::Unavailable));
+        // An error means that the caller is gone.
+        let _ = OwnedEnv::new().send_and_clear(&caller, |env| answer.encode(env));
+    });
+    atoms::ok()
+}
+
+enum Answer {
+    Done,
+    Nothing,
+    Value(Vec<u8>),
+    Failed(Failure),
+}
+
+impl Answer {
+    fn done(result: Result<(), Failure>) -> Self {
+        result.map_or_else(Self::Failed, |()| Self::Done)
+    }
+}
+
+impl Encoder for Answer {
+    fn encode<'a>(&self, env: Env<'a>) -> Term<'a> {
+        match self {
+            Self::Done => atoms::ok().encode(env),
+            Self::Nothing => atoms::error().encode(env),
+            Self::Value(value) => {
+                let mut binary = NewBinary::new(env, value.len());
+                binary.as_mut_slice().copy_from_slice(value);
+                (atoms::ok(), Binary::from(binary)).encode(env)
+            }
+            Self::Failed(failure) => (atoms::error(), failure).encode(env),
         }
-        Ok(None) => atoms::error().encode(env),
-        Err(failure) => (atoms::error(), failure).encode(env),
     }
 }
 
-#[rustler::nif(schedule = "DirtyIo")]
-fn store_put<'a>(
-    env: Env<'a>,
-    service: &str,
-    id: &str,
+#[rustler::nif]
+fn store_get(caller: LocalPid, service: String, id: String, timeout_ms: u64) -> Atom {
+    let timeout = Duration::from_millis(timeout_ms);
+    answer(caller, move || match store::get(&service, &id, timeout) {
+        Ok(Some(value)) => Answer::Value(value),
+        Ok(None) => Answer::Nothing,
+        Err(failure) => Answer::Failed(failure),
+    })
+}
+
+#[rustler::nif]
+fn store_put(
+    caller: LocalPid,
+    service: String,
+    id: String,
     timeout_ms: u64,
-    value: Binary<'a>,
-) -> Term<'a> {
-    done(
-        env,
-        store::put(
-            service,
-            id,
-            value.as_slice(),
-            Duration::from_millis(timeout_ms),
-        ),
-    )
+    value: Binary<'_>,
+) -> Atom {
+    let timeout = Duration::from_millis(timeout_ms);
+    let value = value.to_vec();
+    answer(caller, move || {
+        Answer::done(store::put(&service, &id, &value, timeout))
+    })
 }
 
-#[rustler::nif(schedule = "DirtyIo")]
-fn store_delete<'a>(env: Env<'a>, service: &str, id: &str, timeout_ms: u64) -> Term<'a> {
-    done(
-        env,
-        store::delete(service, id, Duration::from_millis(timeout_ms)),
-    )
+#[rustler::nif]
+fn store_delete(caller: LocalPid, service: String, id: String, timeout_ms: u64) -> Atom {
+    let timeout = Duration::from_millis(timeout_ms);
+    answer(caller, move || {
+        Answer::done(store::delete(&service, &id, timeout))
+    })
 }
 
-fn done(env: Env<'_>, result: Result<(), Failure>) -> Term<'_> {
-    match result {
-        Ok(()) => Atom::encode(&atoms::ok(), env),
-        Err(failure) => (atoms::error(), failure).encode(env),
-    }
+#[rustler::nif]
+fn store_unlock(caller: LocalPid, service: String, timeout_ms: u64) -> Atom {
+    let timeout = Duration::from_millis(timeout_ms);
+    answer(caller, move || {
+        Answer::done(store::unlock(&service, timeout))
+    })
 }
 
 rustler::init!("Elixir.HobSecureStore.NIF");
