@@ -14,14 +14,18 @@ defmodule HobSecureStore.SelfTest do
   @spec run(%{platform: :linux | :macos | :windows}) ::
           :pass | {:fail, String.t()} | {:skip, :needs_user | String.t()}
   def run(%{platform: platform}) do
-    key = "self-test." <> Base.encode16(:crypto.strong_rand_bytes(8))
-
     if Native.loaded?() do
-      with :ok <- expect(Native.put(key, @value), :ok, "put", platform),
-           :ok <- expect(Native.get(key), {:ok, @value}, "get", platform),
-           :ok <- expect(Native.delete(key), :ok, "delete", platform),
-           :ok <- expect(Native.get(key), :error, "get after delete", platform) do
-        :pass
+      key = "self-test." <> Base.encode16(:crypto.strong_rand_bytes(8))
+
+      with :ok <- expect(Native.put(key, @value), :ok, "put", platform) do
+        stored = expect(Native.get(key), {:ok, @value}, "get", platform)
+        # Whatever get said, so that nothing stays behind.
+        deleted = expect(Native.delete(key), :ok, "delete", platform)
+
+        with :ok <- stored,
+             :ok <- deleted,
+             :ok <- expect(Native.get(key), :error, "get after delete", platform),
+             do: :pass
       end
     else
       {:fail, "the native library didn't load; the log says why"}

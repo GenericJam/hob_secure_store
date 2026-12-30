@@ -21,8 +21,10 @@ defmodule HobSecureStore do
     * **Windows takes 2,560 bytes at most.** A longer value is `{:error, {:value_too_large, 2560}}`
       there and is stored everywhere else. Some sign-in tokens are longer; `status/0` has the
       limit.
-    * **A call can take a while**, because the store is another program and macOS can ask the
-      person first. Don't call it where a window would have to wait.
+    * **A call can take a while**, because the store is another program and can ask the person
+      first. Don't call it where a window would have to wait. In a task, use a function:
+      `Task.async(fn -> HobSecureStore.put(key, value) end)`. With `Task.async(HobSecureStore,
+      :put, [key, value])` the value is in the log if the task crashes.
 
   Values and the messages of errors in the store are kept out of what this module raises. What
   you do with a value after that is up to you: don't assign it to a window or put it in a
@@ -35,13 +37,15 @@ defmodule HobSecureStore do
   Why the store didn't do what it was asked.
 
   `:secure_store_unavailable` is no store at all, or the native library didn't load. `:locked`
-  means that the person has to unlock it first. The tuples have the system's own error: a D-Bus
-  error name, an `OSStatus` or a Windows error code.
+  means that the person has to unlock it first, or on macOS approve the app, and can't be asked
+  from here. The tuples have the system's own error: the name of a D-Bus error, an `OSStatus` or a
+  Windows error code.
   """
   @type reason ::
           :secure_store_unavailable
           | :locked
           | :permission_denied
+          | :timeout
           | {:value_too_large, limit :: pos_integer()}
           | {:dbus, String.t()}
           | {:sec, integer()}

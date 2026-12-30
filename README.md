@@ -21,7 +21,7 @@ can use either.
 ## Installing
 
 ```elixir
-# mix.exs. Building it needs Rust 1.89 or newer.
+# mix.exs. Building it needs Rust 1.91 or newer.
 {:hob_secure_store, github: "GenericJam/hob_secure_store"}
 
 # config/config.exs
@@ -52,6 +52,7 @@ Keys are non-empty UTF-8 strings; values are any binary.
 | `:secure_store_unavailable` | No store is running, it has no default keyring, or the native library didn't load |
 | `:locked` | The person has to unlock the store first |
 | `:permission_denied` | The person or the system said no |
+| `:timeout` | Linux only: no answer for a minute |
 | `{:value_too_large, 2560}` | Windows only: Credential Manager takes at most 2,560 bytes |
 | `{:dbus, name}`, `{:sec, status}`, `{:win32, code}` | Any other error of the system |
 
@@ -65,10 +66,12 @@ There is no fallback: when the store can't be used, nothing is written anywhere.
   and the encrypted token in a file or the database.
 - **macOS:** in development the Keychain knows your app as the Erlang VM, so the system may ask
   before it lets a new build read an old value.
-- Any program that the same person runs can usually read these values on Linux and Windows. The
-  store protects them from other people and from someone who copies the disk.
+- The store keeps values from other people on the same machine. Other programs of the same person
+  can usually read them on Linux and Windows. On Linux they are only encrypted on disk if the
+  keyring has a password: GNOME Keyring writes one with an empty password as plain text.
 - Calls take some milliseconds, and can wait for a person. Make them in a task, not in a window's
-  callback.
+  callback, and give the task a function: `Task.async(fn -> HobSecureStore.put(key, value) end)`.
+  A task made with `Task.async(HobSecureStore, :put, [key, value])` logs the value if it crashes.
 - Keep values out of window assigns and process state, which hob's inspector and crash reports show.
 
 ## Working on it

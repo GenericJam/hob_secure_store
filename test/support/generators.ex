@@ -25,7 +25,7 @@ defmodule HobSecureStore.TestSupport.Generators do
   @spec two_entries() :: StreamData.t({{String.t(), String.t()}, {String.t(), String.t()}})
   def two_entries do
     cut =
-      bind(string(?a..?c, min_length: 3), fn text ->
+      bind(string(?a..?c, min_length: 3, max_length: 20), fn text ->
         cut = map(integer(1..(byte_size(text) - 1)), &String.split_at(text, &1))
         tuple({cut, cut})
       end)

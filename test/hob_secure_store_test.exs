@@ -143,7 +143,8 @@ defmodule HobSecureStoreTest do
     end
 
     test "in the status, or in the state of the store in memory" do
-      :ok = HobSecureStore.put("token", @secret)
+      # At the key that status/0 looks for.
+      :ok = HobSecureStore.put("hob_secure_store.status", @secret)
       memory = :ets.info(Memory, :owner)
 
       refute inspect(HobSecureStore.status()) =~ @secret
@@ -182,20 +183,10 @@ defmodule HobSecureStoreTest do
       assert HobSecureStore.backend() == Native
     end
 
-    test "a value too large for Windows is refused there, with the limit" do
-      largest = String.duplicate("x", 2560)
-      too_large = largest <> "x"
-
-      assert Native.check_size(largest, :windows) == :ok
-      assert Native.check_size(too_large, :windows) == {:error, {:value_too_large, 2560}}
-      assert Native.check_size(too_large, :linux) == :ok
-      assert Native.check_size(too_large, :macos) == :ok
-    end
-
     # Loads the library, but asks it nothing.
     test "has its native library" do
       assert Native.loaded?()
-      assert function_exported?(NIF, :store_get, 2)
+      assert function_exported?(NIF, :store_get, 3)
     end
   end
 

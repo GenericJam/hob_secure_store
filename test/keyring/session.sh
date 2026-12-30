@@ -10,7 +10,7 @@ case "$DBUS_SESSION_BUS_ADDRESS" in
     ;;
 esac
 
-if [ "$HOB_KEYRING_SCENARIO" != missing ]; then
+if [ "$HOB_KEYRING_SCENARIO" = unlocked ] || [ "$HOB_KEYRING_SCENARIO" = locked ]; then
     # Makes a new login keyring in the new home directory, with this password.
     printf 'not a real password' |
         gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 &

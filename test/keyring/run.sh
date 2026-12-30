@@ -30,7 +30,7 @@ export MIX_ENV=test
 unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE GNOME_KEYRING_CONTROL \
     GNOME_KEYRING_PID SSH_AUTH_SOCK DISPLAY WAYLAND_DISPLAY
 
-for scenario in unlocked locked missing no-bus; do
+for scenario in unlocked locked missing no-bus silent; do
     dir=$(mktemp -d "${TMPDIR:-/tmp}/hob-keyring.XXXXXX")
     trap 'rm -rf "$dir"' EXIT
     mkdir -m 700 "$dir/home" "$dir/run"
@@ -52,12 +52,16 @@ BUS
     private=(env HOME="$dir/home" XDG_RUNTIME_DIR="$dir/run" XDG_DATA_HOME="$dir/home/data"
         XDG_CONFIG_HOME="$dir/home/config" XDG_CACHE_HOME="$dir/home/cache" HOB_KEYRING_DIR="$dir")
 
-    if [ "$scenario" = no-bus ]; then
-        "${private[@]}" HOB_KEYRING_SCENARIO=missing \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/nothing" test/keyring/session.sh "$@"
-    else
+    no_bus=(DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/nothing")
+    case "$scenario" in
+    # The same as without a keyring.
+    no-bus) "${private[@]}" "${no_bus[@]}" HOB_KEYRING_SCENARIO=missing test/keyring/session.sh "$@" ;;
+    # The test listens there itself.
+    silent) "${private[@]}" "${no_bus[@]}" HOB_KEYRING_SCENARIO=silent test/keyring/session.sh "$@" ;;
+    *)
         "${private[@]}" HOB_KEYRING_SCENARIO="$scenario" \
             dbus-run-session --config-file="$dir/bus.conf" -- test/keyring/session.sh "$@"
-    fi
+        ;;
+    esac
     rm -rf "$dir"
 done

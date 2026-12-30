@@ -23,7 +23,8 @@ version 5 is in alpha.
 
 - **Linux:** `secret-service`, the layer `keyring` itself uses. We check for a locked or missing
   keyring first and return an error. The session is always the encrypted kind (`Dh`); a service
-  that can't do it is an error.
+  that can't do it is an error. One deadline covers a whole call (`async-io`, 8 more crates),
+  because neither crate limits how long it connects or waits for a person's answer.
 - **macOS:** `security-framework`'s generic passwords. **Windows:** `windows-sys` and the three
   `Cred*W` calls. Each is under a hundred lines.
 - **A value over Windows's 2,560 bytes is refused**, not split over several entries: a crash between

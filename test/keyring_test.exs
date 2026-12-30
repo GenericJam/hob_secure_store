@@ -24,7 +24,11 @@ defmodule HobSecureStore.KeyringTest do
 
   setup do
     service = Application.fetch_env!(:hob_secure_store, :service)
-    on_exit(fn -> Application.put_env(:hob_secure_store, :service, service) end)
+
+    on_exit(fn ->
+      Application.put_env(:hob_secure_store, :service, service)
+      Application.delete_env(:hob_secure_store, :timeout)
+    end)
   end
 
   describe "an unlocked keyring" do
@@ -61,7 +65,16 @@ defmodule HobSecureStore.KeyringTest do
       end
     end
 
-    test "a value over the Windows limit is kept here" do
+    test "a value too large for Windows is refused there, and not stored" do
+      largest = String.duplicate("x", 2560)
+      assert Native.put("windows", largest, :windows) == :ok
+      assert Native.put("windows", largest <> "x", :windows) == {:error, {:value_too_large, 2560}}
+      assert HobSecureStore.get("windows") == {:ok, largest}
+      assert HobSecureStore.delete("windows") == :ok
+      assert Native.max_value_size(:windows) == 2560
+    end
+
+    test "a value far over the Windows limit is kept here" do
       large = :crypto.strong_rand_bytes(100_000)
       assert HobSecureStore.put("large", large) == :ok
       assert HobSecureStore.get("large") == {:ok, large}
@@ -82,6 +95,26 @@ defmodule HobSecureStore.KeyringTest do
         |> Enum.to_list()
 
       assert results == List.duplicate({:ok, true}, 40)
+    end
+
+    test "a value that another process deletes meanwhile is absent, not an error" do
+      results =
+        1..300
+        |> Task.async_stream(
+          fn n ->
+            case rem(n, 3) do
+              0 -> HobSecureStore.put("contested", "x")
+              1 -> HobSecureStore.get("contested")
+              2 -> HobSecureStore.delete("contested")
+            end
+          end,
+          max_concurrency: 10,
+          timeout: 30_000
+        )
+        |> Enum.uniq()
+
+      assert results -- [ok: :ok, ok: :error, ok: {:ok, "x"}] == []
+      :ok = HobSecureStore.delete("contested")
     end
 
     test "the value is in no file as plain text", %{dir: dir} do
@@ -122,7 +155,25 @@ defmodule HobSecureStore.KeyringTest do
     end
   end
 
+  describe "a session bus that accepts a connection and says nothing" do
+    @describetag keyring: "silent"
+
+    test "is an error when the time is up" do
+      "unix:path=" <> path = System.fetch_env!("DBUS_SESSION_BUS_ADDRESS")
+      {:ok, listener} = :gen_tcp.listen(0, [:local, ifaddr: {:local, path}])
+      Application.put_env(:hob_secure_store, :timeout, 200)
+
+      {time, result} = :timer.tc(fn -> HobSecureStore.get("token") end, :millisecond)
+      assert result == {:error, :timeout}
+      assert time in 200..2_000
+      :ok = :gen_tcp.close(listener)
+    end
+  end
+
   defp assert_refused(refusal, dir) do
+    # Far less than the timeout: nothing waited for an answer.
+    Application.put_env(:hob_secure_store, :timeout, 5_000)
+
     assert HobSecureStore.put("token", @secret) == refusal
     assert HobSecureStore.get("token") == refusal
     assert HobSecureStore.delete("token") == refusal

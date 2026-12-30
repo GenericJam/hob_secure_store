@@ -2,7 +2,7 @@
 //!
 //! Names there ignore case, which is one reason an entry's id is a lowercase hash.
 
-use std::{ptr, slice};
+use std::{ptr, slice, time::Duration};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_NO_SUCH_LOGON_SESSION, ERROR_NOT_FOUND, GetLastError,
@@ -14,7 +14,7 @@ use windows_sys::Win32::Security::Credentials::{
 
 use crate::Failure;
 
-pub fn get(service: &str, id: &str) -> Result<Option<Vec<u8>>, Failure> {
+pub fn get(service: &str, id: &str, _timeout: Duration) -> Result<Option<Vec<u8>>, Failure> {
     let target = target(service, id);
     let mut credential: *mut CREDENTIALW = ptr::null_mut();
 
@@ -41,7 +41,7 @@ pub fn get(service: &str, id: &str) -> Result<Option<Vec<u8>>, Failure> {
 }
 
 /// Elixir has checked that `value` isn't over the 2,560 bytes that Windows takes.
-pub fn put(service: &str, id: &str, value: &[u8]) -> Result<(), Failure> {
+pub fn put(service: &str, id: &str, value: &[u8], _timeout: Duration) -> Result<(), Failure> {
     let mut target = target(service, id);
     let mut user = wide(service);
     let credential = CREDENTIALW {
@@ -61,7 +61,7 @@ pub fn put(service: &str, id: &str, value: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-pub fn delete(service: &str, id: &str) -> Result<(), Failure> {
+pub fn delete(service: &str, id: &str, _timeout: Duration) -> Result<(), Failure> {
     let target = target(service, id);
 
     // SAFETY: `target` ends in a NUL and outlives the call.
