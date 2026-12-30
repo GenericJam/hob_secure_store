@@ -203,6 +203,31 @@ defmodule HobSecureStoreTest do
       assert HobSecureStore.backend() == Native
     end
 
+    test "that never answers is a :timeout, and a late answer goes nowhere" do
+      test = self()
+
+      never = fn relay, _service ->
+        send(test, {:relay, relay})
+        :ok
+      end
+
+      assert Native.ask(never, 1) == {:error, :timeout}
+      assert_received {:relay, relay}
+      send(relay, {:ok, @secret})
+      refute_receive _anything, 50
+
+      # Also one that the relay passes on just as we give up.
+      answers = fn relay, _service ->
+        Process.send_after(relay, {:ok, @secret}, 501)
+        :ok
+      end
+
+      for _try <- 1..5 do
+        assert Native.ask(answers, 1) in [{:ok, @secret}, {:error, :timeout}]
+        refute_receive _anything, 20
+      end
+    end
+
     # Loads the library, but asks it nothing.
     test "has its native library" do
       assert Native.loaded?()

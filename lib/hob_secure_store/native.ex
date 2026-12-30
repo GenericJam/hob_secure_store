@@ -83,7 +83,10 @@ defmodule HobSecureStore.Native do
 
   defp id(service, key), do: HobSecureStore.entry_id(service, key)
 
-  defp ask(function, timeout) do
+  @doc false
+  # Public so that a test can put a native side here that never answers, as macOS's may not.
+  @spec ask((pid(), String.t() -> :ok), pos_integer()) :: term()
+  def ask(function, timeout) do
     if loaded?() do
       service = HobSecureStore.settings!().service
       limit = timeout + @grace
