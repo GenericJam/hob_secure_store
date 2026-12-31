@@ -25,3 +25,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 # Workspaces above this directory don't own this crate.
 [workspace]
+
+# macOS 27 refuses to load a library that Rust before 1.98 has stripped, and release builds are
+# stripped by default (rust-lang/rust#157750).
+[profile.release]
+strip = false
