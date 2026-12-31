@@ -3,9 +3,13 @@
 Passwords and tokens for [hob](https://github.com/GenericJam/hob) apps, kept in the system's own
 store: the Secret Service on Linux, the Keychain on macOS, Credential Manager on Windows.
 
-**What has been tried:** GNOME Keyring 40 on Linux, where the tests use a real one. Nothing else:
+**What has been tried:** GNOME Keyring 40 on Linux, where the tests use a real one, and a part on
+macOS:
 
-- The macOS and Windows code compiles for its targets and has never been run.
+- On macOS (27.2.1, Apple silicon) storing, reading and deleting work on a real login Keychain, and
+  two services don't see each other's values. Nothing that asks the person has been tried there:
+  another signature, a locked Keychain. A packaged app hasn't either.
+- The Windows code compiles for its target and has never been run.
 - KeePassXC and KWallet haven't been tried. The code follows KeePassXC's rules as its source has
   them, and is tested against a fake that has the same rules.
 
@@ -108,7 +112,7 @@ because every process that holds a value can show it:
 - Values are only encrypted on disk if the keyring has a password. GNOME Keyring writes one with an
   empty password as plain text.
 
-**macOS** (from Apple's documents, not tried)
+**macOS** (from Apple's documents; what was tried is at the top)
 
 - macOS asks the person by itself, and remembers which app may read a value by its signature. An app
   signed with a Developer ID should keep access after an update. An unsigned or ad-hoc signed one

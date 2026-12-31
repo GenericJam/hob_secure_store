@@ -1,7 +1,7 @@
 # Our own thin layer over each system's store
 
 - Date: 2026-12-30
-- Status: accepted; only GNOME Keyring on Linux has been run
+- Status: accepted; run on GNOME Keyring on Linux, and in part on macOS
 
 ## Context
 
@@ -63,7 +63,9 @@ Access follows an app's designated requirement
 ([TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)).
 With a Developer ID that stays the same over updates. Unsigned code has none, and an ad-hoc
 signature's changes with every build. hob_dev signs the VM as `<app id>.beam.smp`, so two apps should
-stay apart. None of this has been tried yet; `docs/check-on-macos.md` does.
+stay apart. Seen on a Mac so far: an entry made from `iex` may be read by that one `beam.smp`, which
+has an ad-hoc signature and is known by its code hash. The rest hasn't been tried yet;
+`docs/check-on-macos.md` does.
 
 ## Consequences
 

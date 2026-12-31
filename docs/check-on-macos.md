@@ -1,6 +1,6 @@
 # Check hob_secure_store on a Mac
 
-The macOS code compiles and has never been run. This finds out whether it works, and whether what
+Steps 1 and 2 have been done; the answers are in issue 1. This finds out whether the rest works, and whether what
 the README says about macOS is true. Please answer each numbered step with what you saw, word for
 word where there is a dialog, and with the macOS version and chip.
 
