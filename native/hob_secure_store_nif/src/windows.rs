@@ -79,16 +79,16 @@ fn change(
 ) -> Result<(), Failure> {
     let end = Instant::now() + timeout;
     let _turn = Turn::wait_for(timeout)?;
-    loop {
+    // The caller is told that the time is up, so nothing is begun after it.
+    while Instant::now() < end {
         make()?;
         if is_made()? {
             return Ok(());
         }
-        if Instant::now() >= end {
-            return Err(Failure::Timeout);
-        }
-        thread::sleep(Duration::from_millis(5));
+        let left = end.saturating_duration_since(Instant::now());
+        thread::sleep(left.min(Duration::from_millis(5)));
     }
+    Err(Failure::Timeout)
 }
 
 /// Ends when it is dropped, on the thread that waited for it, as Windows wants it.
@@ -96,15 +96,19 @@ struct Turn(HANDLE);
 
 impl Turn {
     /// For all programs of this sign-in that use this library. `None` if Windows doesn't let us take
-    /// part, as when one that runs as administrator was first.
+    /// part, as when one that runs as administrator was first: better without a turn than not at all.
     fn wait_for(timeout: Duration) -> Result<Option<Self>, Failure> {
         let name = wide("Local\\hob_secure_store");
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+        // `u32::MAX` would be for ever.
+        let milliseconds = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
 
         // SAFETY: `name` ends in a NUL and outlives the call.
         let mutex = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
         if mutex.is_null() {
-            return Ok(None);
+            return match last_error() {
+                ERROR_ACCESS_DENIED => Ok(None),
+                code => Err(failure(code)),
+            };
         }
         // SAFETY: `mutex` is open.
         match unsafe { WaitForSingleObject(mutex, milliseconds) } {

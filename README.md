@@ -128,9 +128,10 @@ because every process that holds a value can show it:
 - If your sign-in tokens can be longer than 2,560 bytes, store an encryption key here and the
   encrypted token in a file or the database.
 - Windows itself can lose one of two changes that are made at the same moment, and says that both were
-  made. Programs that use this library take turns, so theirs are safe. Another program that changes its own
-  passwords at that moment can still bring a deleted value back. So end a session on the server too when
-  somebody signs out, rather than rely on `delete/1` alone.
+  made. The programs of one sign-in that use this library take turns, which prevents it between them, unless
+  some run as administrator and others don't. Any other program that changes its own passwords at that
+  moment can still bring a deleted value back. So when somebody signs out, end the session on the
+  server too: `delete/1` only takes the token off this machine.
 
 **Everywhere**
 
