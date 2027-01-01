@@ -11,6 +11,8 @@ file has what is particular to this package.
   the NIF from a test that isn't tagged `keyring`, or from `iex` to try something.
 - `mix test.keyring` runs the tagged tests in private D-Bus sessions, against a real GNOME Keyring and
   a fake with KeePassXC's rules. Use `test/keyring/run.sh` for anything that needs a real store.
+- The `credential_manager` tests use the real Credential Manager of whoever is signed in, as Windows has
+  no other. CI runs them. They are refused without `HOB_CREDENTIAL_MANAGER=1`.
 - Unsetting `DBUS_SESSION_BUS_ADDRESS` is **not** enough: D-Bus clients then use
   `$XDG_RUNTIME_DIR/bus`, the same desktop session. `System.put_env/2` isn't enough either: the
   native library reads the environment the VM was started with.

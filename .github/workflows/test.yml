@@ -42,3 +42,34 @@ jobs:
       - run: mix deps.get --check-locked
       - run: mix ci
       - run: mix do app.start + deps.audit
+
+  # The real Credential Manager. Not `mix ci`, which ends with the keyrings of Linux.
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+
+      - run: mix deps.get --check-locked
+      - run: mix compile --warnings-as-errors
+      - run: cargo clippy --locked -- -D warnings
+        working-directory: native/hob_secure_store_nif
+      - run: mix test --include credential_manager
+        env:
+          HOB_CREDENTIAL_MANAGER: "1"

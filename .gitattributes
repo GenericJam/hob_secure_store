@@ -1,0 +1,3 @@
+# LF everywhere, on Windows too: `mix format --check-formatted` and tests that compare text
+# with a file see the same bytes on every system.
+* text=auto eol=lf
