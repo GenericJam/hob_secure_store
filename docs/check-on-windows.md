@@ -1,8 +1,8 @@
 # Check hob_secure_store on Windows
 
-The Windows code compiles and has never been run. This finds out whether it works, and whether what
-the README says about Windows is true. Please answer each numbered step with what you saw, and with
-the Windows version.
+This finds out whether the package works, and whether what the README says about Windows is true. Steps 1
+to 3 and 5 passed on Windows 11 (10.0.26300), and step 4 from a new process, without signing out. Please
+answer each numbered step with what you saw, and with the Windows version.
 
 These steps store values in your Credential Manager, under names that start with `com.example.hob`.
 The last step removes them.

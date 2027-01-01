@@ -9,7 +9,9 @@ macOS:
 - On macOS (27.2.1, Apple silicon) storing, reading and deleting work on a real login Keychain, and
   two services don't see each other's values. Nothing that asks the person has been tried there:
   another signature, a locked Keychain. A packaged app hasn't either.
-- The Windows code compiles for its target and has never been run.
+- On Windows 11 storing, reading and deleting work in a real Credential Manager, from 16 processes and
+  two programs at once too, and two services don't see each other's values. A session over ssh and a
+  second person on the machine haven't been tried.
 - KeePassXC and KWallet haven't been tried. The code follows KeePassXC's rules as its source has
   them, and is tested against a fake that has the same rules.
 
@@ -125,6 +127,10 @@ because every process that holds a value can show it:
 
 - If your sign-in tokens can be longer than 2,560 bytes, store an encryption key here and the
   encrypted token in a file or the database.
+- Windows itself can lose one of two changes that are made at the same moment, and says that both were
+  made. Programs that use this library take turns, so theirs are safe. Another program that changes its own
+  passwords at that moment can still bring a deleted value back. So end a session on the server too when
+  somebody signs out, rather than rely on `delete/1` alone.
 
 **Everywhere**
 
